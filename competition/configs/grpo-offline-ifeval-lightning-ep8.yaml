@@ -1,0 +1,70 @@
+# Step 7 — offline GRPO of the Step 4 SFT model on instruction-following groups (RLVR-IFeval prompts, 4 base-model
+# answers each, graded by open-instruct's verifiers). Built by competition/data/build_grpo_set.py: answers cut at the
+# generation limit or longer than 12,000 tokens are left out, and only groups with differing rewards are kept.
+# Based on examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-gsm8k-ep8.yaml; changes: model,
+# dataset, lengths, schedule, logging, output.
+# Launch: torchrun --nproc_per_node=8 scripts/training/grpo/offline.py competition/configs/grpo-offline-ifeval-lightning-ep8.yaml
+# --- Model ---
+model_name_or_path: kramadhariprashant/Nemotron-3.5-Lightning-Halo-SFT-RFT  # the Step 4 checkpoint: repo deleted Dec 7 (quota); LoRA adapter kept in results/plan-a/step4-sft/hub-export/resume_adapter
+moe_balancing: none                   # the release's bias still routes; none leaves it where it ships
+
+# --- Parallelism (EP=8: one dispatch group, DP=8) ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank
+
+# --- Dataset ---
+# The file the rejection-sampling step above wrote: <output_dir>/<prompts stem>_<model>_offline_grpo.jsonl
+# (keep --output_dir off the small root FS).
+dataset:
+- /outputs/rollouts/base-3000x4/scored/grpo_train.jsonl
+test_size: 0.05
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
+initial_min_log_prob: -0.5            # schedules to -3.0
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 2.0
+gradient_accumulation_steps: 2         # 1 x 2 x 8 GPUs = 16 completions per step: a small set needs more steps
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC (the trainer force-promotes false)
+learning_rate: 2.0e-06                 # below the recipe 5e-6: off-policy answers, small set
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence Lengths ---
+max_prompt_length: 2048
+max_completion_length: 12288
+
+# --- Output ---
+output_dir: /tmp/ckpt/grpo
+save_steps: 1000                      # each save ~59 GiB
+eval_strategy: steps
+eval_steps: 20
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+seed: 1234
+
+# --- Generation Callback ---
+num_eval_examples: 10
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- PEFT (optional) ---
+use_peft: false
+
+# --- Tokens ---
+# The tokenizer pads with its eos, <|im_end|>; <unk> is the pad id the release's config records, so an export keeps it.
+pad_token: <unk>

@@ -1,0 +1,61 @@
+# Plan B, step B3 — full fine-tune SFT of the pre-trained-only Nemotron 3.5 Lightning Base model: it learns the chat
+# format, thinking in <think>, maths and instruction following. Data: competition/data/build_base_sft.py (NVIDIA's
+# Nemotron-SFT-Math-v4 and Nemotron-SFT-Instruction-Following-Chat-v4, plus Lightning's own Step 6 answers, at most
+# 16,000 tokens a row, decontaminated). Based on examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml; changes:
+# model, dataset, chat template, last-turn training, length, schedule, learning rate, logging, output.
+# Launch: torchrun --nproc_per_node=8 scripts/training/sft.py competition/configs/sft-base-lightning-ep8-full.yaml
+
+# --- Model ---
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16
+moe_balancing: bias_update            # the router's own correction bias keeps the 128 experts evenly loaded
+
+# --- Dataset ---
+dataset:
+- /outputs/sft-data/base-v1/sft_base.jsonl
+conversation_field: messages
+test_size: 0.01
+
+# --- Parallelism & MoE precision ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank; one dispatch group on 8 GPUs
+fp32_grad_reduce: true
+
+# --- Attention & sequence ---
+packing: true
+max_length: 16384                     # every row is <= 16,000 tokens, so packing never cuts one
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4        # 1 x 4 x 8 GPUs = 32 packed rows of 16k = ~0.5M tokens per step
+num_train_epochs: 1.0
+
+# --- Optimizer & LR schedule ---
+learning_rate: 2.0e-05                # above the recipe's 5e-6: the Base model has a format to learn, not a nudge
+lr_scheduler_type: cosine
+warmup_steps: 15
+
+# --- Checkpointing & evaluation ---
+save_steps: 1000                      # one save at the end (~59 GiB)
+eval_strategy: steps
+eval_steps: 50
+save_total_limit: 1
+save_only_model: true
+output_dir: /tmp/ckpt/sft-base
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+seed: 1234
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- PEFT ---
+use_peft: false
+
+# --- Tokens & chat template ---
+pad_token: <unk>
+# The Base model ships no chat template: use Lightning's (same tokenizer), so training and every eval render alike.
+chat_template: /cfg/lightning_chat_template.jinja
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_last_assistant_only: true    # multi-turn rows: earlier replies are context, only the marked last one trains

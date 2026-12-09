@@ -1,0 +1,74 @@
+# Plan B, B5 v2 — the fix for run 3's collapse (B6: MATH-500 95.8 -> 5.8). Run 3 = grpo-offline-b5-sft-ep8.yaml.
+# Diagnosis (results/plan-b/stepB5-grpo/README.md, section 9): the log-prob of the model's own RIGHT answers was stable
+# for 41 steps, then fell from -0.43 to -2.05. Four settings together let the push-down win:
+#   1. 8 answers per optimizer step (accum 1) -> 202 updates; Halo's recipe takes 64 per step (accum 8), ~25 updates.
+#   2. loss_type dapo counts every token: the pushed-down answers (cut at 12,288 tokens) held 61% of the gradient weight.
+#   3. no KL anchor to the SFT model (kl_beta 0).
+#   4. the floor on pushed-down log-probs ramped to -3, so they could be driven far down, dragging shared text with them.
+# Changes below are marked "v2".
+# --- Model ---
+model_name_or_path: kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT   # B3's SFT model, private repo
+moe_balancing: none                   # leave the router bias where SFT left it
+
+# --- Parallelism (EP=8: one dispatch group, DP=8) ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank
+
+# --- Dataset ---
+dataset:
+- /outputs/rollouts/B5-sft-1500x4/scored/grpo_train.jsonl
+test_size: 0.05
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: grpo                       # v2: every answer counts alike, so long cut answers no longer dominate
+initial_min_log_prob: -0.5            # v2: ramps only to min_log_prob below
+min_log_prob: -1.0                    # v2: floor for pushed-down answers (run 3: -3.0)
+kl_beta: 0.05                         # v2: k3 KL to the SFT model; full FT scores the reference once before step 1
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0                 # one pass: on-policy rollouts go stale after the first update, and it fits the budget
+gradient_accumulation_steps: 8        # v2: 64 answers per step, ~25 updates, as Halo's recipe (run 3: 8 per step, 202 updates)
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC (the trainer force-promotes false)
+learning_rate: 1.0e-06                # v2: 5x lower than run 3
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 3
+
+# --- Sequence Lengths ---
+max_prompt_length: 2048
+max_completion_length: 12288          # = the rollouts' max_tokens, so no answer is truncated in training
+
+# --- Output ---
+output_dir: /tmp/ckpt/grpo-b5-v2
+save_steps: 1000                      # one save at the end (~59 GiB)
+eval_strategy: steps
+eval_steps: 5                         # v2: watch the held-out loss closely
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+seed: 1234
+
+# --- Generation Callback ---
+generate_eval_examples: false       # run 2 was cancelled while generating these; not needed
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- PEFT ---
+use_peft: false                       # full weights, like B3
+
+# --- Chat template (copied into the checkpoint by run_train.sh if missing) ---
+chat_template: /cfg/lightning_chat_template.jinja
+
+# --- Tokens ---
+pad_token: <unk>

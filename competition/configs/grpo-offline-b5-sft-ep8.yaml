@@ -1,0 +1,72 @@
+# Plan B, B5 — offline GRPO of the B3 SFT model (full weights) on its own rollouts: 1,500 prompts (750 DAPO-Math,
+# 750 RLVR-IFeval), 4 answers each at most 12,288 tokens, graded by score_rollouts.py. build_grpo_set.py --keep_cut
+# keeps answers that ran out of tokens with reward 0, so a group contrasts "finished and right" with "wrong" or
+# "ran out of room": the length signal B4 asked for (37-43% of AIME answers cut off at 28k tokens).
+# Based on grpo-offline-ifeval-lightning-ep8.yaml (Plan A Step 7, never run) and Halo's
+# examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-gsm8k-ep8.yaml.
+# Launch: bash /train/run_train.sh grpo /cfg/grpo-offline-b5-sft-ep8.yaml - /outputs/train/B5-grpo
+#   (repo "-": the private Hub storage is nearly full, so the weights go to the bucket under <logdir>/model)
+# --- Model ---
+model_name_or_path: kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT   # B3's SFT model, private repo
+moe_balancing: none                   # leave the router bias where SFT left it
+
+# --- Parallelism (EP=8: one dispatch group, DP=8) ---
+expert_parallel_size: 8               # 128 routed experts -> 16/rank
+
+# --- Dataset ---
+dataset:
+- /outputs/rollouts/B5-sft-1500x4/scored/grpo_train.jsonl
+test_size: 0.05
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: dapo                       # token mean over every row of the optimizer step, each weighted 1/group_size
+initial_min_log_prob: -0.5            # schedules to -3.0
+use_chunked_grpo_logprobs: true       # no [tokens x 131k] logits plane
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0                 # one pass: on-policy rollouts go stale after the first update, and it fits the budget
+gradient_accumulation_steps: 1        # a row is one group of 4 answers: 1 x 1 x 8 GPUs = 8 groups (~32 answers) per step, ~50 steps
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC (the trainer force-promotes false)
+learning_rate: 5.0e-06                # Halo's offline-GRPO recipe value
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 5
+
+# --- Sequence Lengths ---
+max_prompt_length: 2048
+max_completion_length: 12288          # = the rollouts' max_tokens, so no answer is truncated in training
+
+# --- Output ---
+output_dir: /tmp/ckpt/grpo-b5
+save_steps: 1000                      # one save at the end (~59 GiB)
+eval_strategy: steps
+eval_steps: 25
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+seed: 1234
+
+# --- Generation Callback ---
+generate_eval_examples: false       # run 2 was cancelled while generating these; not needed
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- PEFT ---
+use_peft: false                       # full weights, like B3
+
+# --- Chat template (copied into the checkpoint by run_train.sh if missing) ---
+chat_template: /cfg/lightning_chat_template.jinja
+
+# --- Tokens ---
+pad_token: <unk>
