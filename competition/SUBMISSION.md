@@ -11,6 +11,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
 - Best-use tracks: modal
 - Team lead: @PrashantKramadhari
+- Team member: @Lsayan (Sayan Layek)
 - Branch of the public fork that holds the final code: ft-nemotron-submission
 
 ## What changed and why
