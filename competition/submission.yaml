@@ -31,10 +31,10 @@ track: "ft-nemotron"
 partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Post-training Nemotron 3.5 Lightning Base with Halo: full SFT, then offline GRPO (IFEval 37 -> 83)"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "We post-train the pre-trained-only Nemotron 3.5 Lightning Base model ourselves with Halo: one epoch of full-weight SFT on 32,238 rows (NVIDIA maths and instruction-following data plus short correct answers from Lightning), then one round of offline GRPO on 1,708 of the SFT model's own answers, rewarding answers that are correct and finish within the token budget. New in competition/: the data builders, SFT and GRPO configs, a Modal launcher and the eval scripts. A first GRPO attempt collapsed and a controlled on-policy-distillation arm (same data, same steps) broke instruction following; both are documented as negative results in the writeup."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
+  command: "bash competition/eval/run_eval.sh kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-GRPO-v2 /tmp/halo-eval all 1234,1235,1236"       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 75     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,22 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "IFEval prompt-level strict accuracy"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "%"
+  baseline: 37.0    # headline number WITHOUT your change (base commit, or the base model)
+  value: 83.18       # the same WITH it
+  repeats: 3     # how many times you measured each side. At least 3.
+  seed: 1234
+  conditions: "lm-eval 0.4.13 on vLLM 0.32.0 (halo:vllm-0.32.0-1.3.0), 1x H200; Lightning's chat template for every model; thinking on; temperature 1.0, top_p 0.95; max 28,000 new tokens; zero-shot; maths scored by math_verify on the boxed answer; value = mean of seeds 1234, 1235, 1236. Base model: 1 seed, MATH-500 and IFEval on their first 100 items only."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+    - {label: "IFEval prompt strict (base: first 100 items)", baseline: 37.0, value: 83.18}
+    - {label: "MATH-500 math_verify (base: first 100 items)", baseline: 85.0, value: 96.13}
+    - {label: "AIME 2024 exact match", baseline: 50.0, value: 72.22}
+    - {label: "AIME 2025 exact match", baseline: 33.3, value: 52.22}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,15 +106,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-GRPO-v2"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "competition/configs/sft-base-lightning-ep8-full.yaml"            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  command: "torchrun --nproc_per_node=8 scripts/training/sft.py competition/configs/sft-base-lightning-ep8-full.yaml && torchrun --nproc_per_node=8 scripts/training/grpo/offline.py competition/configs/grpo-offline-b5v2-sft-ep8.yaml"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT-data (SFT) and https://huggingface.co/datasets/kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-GRPO-data (GRPO)"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "competition/data/build_base_sft.py (SFT); competition/data/gen_rollouts.py, score_rollouts.py, build_grpo_set.py (GRPO)"      # path of the code that generated it
+  generated_with: ["vLLM 0.32.0, self-hosted: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "vLLM 0.32.0, self-hosted: kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "bash competition/eval/run_eval.sh <model> /tmp/halo-eval all 1234,1235,1236"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "lm-eval 0.4.13 tasks minerva_math500 (HuggingFaceH4/MATH-500), aime24 (Maxwell-Jia/AIME_2024), aime25 (math-ai/aime25), ifeval (google/IFEval)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -120,7 +124,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: offline GRPO (B5, 8x H200) and final evaluations (B6, 1x H200) via competition/modal_app.py"  # which partner platforms you used, and for what
+  used: "Modal (Dec 9-10, about 97 USD): the offline GRPO runs including the submitted model (8x H200), the on-policy-distillation comparison arm (8x H200) and all final evaluations (1x H200), via competition/modal_app.py. Hugging Face Jobs (Dec 4-7, about 151 USD of credit): baseline eval, SFT, SFT eval, rollouts."  # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -149,16 +153,18 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["https://github.com/allenai/open-instruct (if_functions.py, Apache-2.0, vendored unchanged as competition/data/if_functions.py)", "https://huggingface.co/datasets/nvidia/Nemotron-SFT-Math-v4", "https://huggingface.co/datasets/nvidia/Nemotron-SFT-Instruction-Following-Chat-v4", "Halo recipes examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml and examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-gsm8k-ep8.yaml"]       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+agents:          #
+  - {name: "Claude Code", model: "claude-opus-5-5"}
+  # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "Two stages: SFT (sft-base-lightning-ep8-full.yaml, writes kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT), then offline GRPO from that model (grpo-offline-b5v2-sft-ep8.yaml). The GRPO config reads its data from /outputs/rollouts/B5-sft-1500x4/scored/grpo_train.jsonl: download grpo_train.jsonl from the GRPO dataset repo to that path. All our runs used competition/modal_app.py on Modal or Hugging Face Jobs with the images halo:hopper-1.3.0 and halo:vllm-0.32.0-1.3.0. Negative results kept public: ...-Halo-GRPO (first GRPO attempt, collapsed) and ...-Halo-OPD (on-policy distillation arm, stops finishing its thinking)."           # free form: anything else the judges should know
+limitations: "Below NVIDIA's own post-trained Lightning on IFEval (83.2 vs 91.9) and AIME 2025 (52.2 vs 63.3). Base-model scores are one seed and, for MATH-500 and IFEval, the first 100 items. AIME has 30 questions: one seed moves about 9 points. The GRPO stage is one offline round; Halo runs no online GRPO on Nemotron-H. One SFT epoch on 32k rows is about 1% of a full post-training run."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

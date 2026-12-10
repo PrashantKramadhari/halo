@@ -9,34 +9,57 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Base-BF16 (the pre-trained-only checkpoint; we do the post-training)
 - Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
 - Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
+- Best-use tracks: modal
 - Team lead: @PrashantKramadhari
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Branch of the public fork that holds the final code: ft-nemotron-submission
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We post-train the pre-trained-only Base model ourselves, in two Halo stages, all code in `competition/`. First,
+one epoch of full-weight SFT (`configs/sft-base-lightning-ep8-full.yaml`) on 32,238 rows built by
+`data/build_base_sft.py`: NVIDIA's maths and instruction-following SFT data plus short correct answers written by
+Lightning, decontaminated against every eval. Second, one round of offline GRPO
+(`configs/grpo-offline-b5v2-sft-ep8.yaml`) on 1,708 of the SFT model's own answers, where an answer that runs out
+of tokens scores 0, so finishing is rewarded. `modal_app.py` runs training and evaluation on Modal; `eval/run_eval.sh`
+scores any model the same way. A first GRPO attempt that collapsed and an on-policy distillation arm on the same
+data are reported in the writeup as negative results.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+IFEval prompt-level strict accuracy: **37.0% for the Base model, 83.18% after SFT + GRPO**. lm-eval 0.4.13 on
+vLLM, 1× H200, Lightning's chat template, thinking on, temperature 1.0, top_p 0.95, up to 28,000 new tokens;
+ours = mean of seeds 1234, 1235, 1236; Base = 1 seed, MATH-500 and IFEval on their first 100 items.
+
+| Benchmark | Base | SFT + GRPO |
+|---|---|---|
+| IFEval, prompt strict | 37.0 | 83.18 |
+| MATH-500 (math_verify) | 85.0 | 96.13 |
+| AIME 2024 | 50.0 | 72.22 |
+| AIME 2025 | 33.3 | 52.22 |
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+bash competition/eval/run_eval.sh kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-GRPO-v2 /tmp/halo-eval all 1234,1235,1236
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+1× H200 in `halo:vllm-0.32.0-1.3.0`, about 75 minutes for three seeds. Training (8× H200, `halo:hopper-1.3.0`):
+`finetune.command` in the manifest; the GRPO stage reads the GRPO dataset from the path given in `notes`.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- [allenai/open-instruct](https://github.com/allenai/open-instruct) `if_functions.py` (Apache-2.0), vendored
+  unchanged as `competition/data/if_functions.py`: the IFEval-style reward checkers.
+- [nvidia/Nemotron-SFT-Math-v4](https://huggingface.co/datasets/nvidia/Nemotron-SFT-Math-v4) and
+  [nvidia/Nemotron-SFT-Instruction-Following-Chat-v4](https://huggingface.co/datasets/nvidia/Nemotron-SFT-Instruction-Following-Chat-v4): SFT data.
+- Halo's recipes `examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml` and
+  `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-lightning-gsm8k-ep8.yaml`: starting points of our configs.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+Below NVIDIA's own post-trained Lightning on IFEval (83.2 vs 91.9) and AIME 2025 (52.2 vs 63.3). Base-model
+scores are one seed and partly on 100-item subsets. AIME has 30 questions, so one seed moves about 9 points. The
+GRPO stage is one offline round: Halo runs no online GRPO on Nemotron-H.
 
 ## Acknowledgment
 

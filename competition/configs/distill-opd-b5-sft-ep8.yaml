@@ -1,0 +1,71 @@
+# Plan B, B5-OPD — SFT+OPD, the comparison arm to SFT+GRPO (grpo-offline-b5v2-sft-ep8.yaml).
+# One round of offline on-policy distillation: the SFT model's own B5 answers (exactly the 1,708 GRPO v2 trained on,
+# competition/data/build_opd_set.py), each token scored by the teacher; the student moves toward the teacher's
+# distribution by reverse KL (mode-seeking, the on-policy distillation objective). Halo has no online OPD for
+# Nemotron-H (online SDPG needs online GRPO, refused), so this is one round: the answers are not resampled.
+# Held equal to GRPO v2: start model, answers, 64 answers per step (~25 updates), learning rate, schedule, seed.
+# Launch: bash /train/run_train.sh distill /cfg/distill-opd-b5-sft-ep8.yaml <repo> /outputs/train/B5-opd
+
+# --- Models ---
+model_name_or_path: kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-SFT       # student = B3's SFT model, as GRPO v2
+teacher_model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16                   # NVIDIA's post-trained Lightning, same tokenizer
+moe_balancing: none                   # leave the router bias where SFT left it (as GRPO v2)
+
+# --- Parallelism (EP=8 for the student; the teacher is held whole on every rank, 63 GB of 141 GB) ---
+expert_parallel_size: 8
+
+# --- Dataset ---
+dataset:
+- /outputs/rollouts/B5-sft-1500x4/scored/opd_train.jsonl
+conversation_field: messages
+test_size: 0.05                       # as GRPO v2
+
+# --- Distillation ---
+distill_loss: reverse_kl              # KL(student || teacher) at the student's own tokens
+distill_alpha: 1.0                    # distillation only; the CE on the sampled tokens is logged as sft_loss, not trained
+use_chunked_distillation_loss: true   # no [tokens x 131k] logits planes for either model
+train_on_completions_only: true       # score the answer only, not the prompt
+assistant_message_template: "<|im_start|>assistant\n"
+max_length: 17408                     # longest prompt ~18k chars (~4.6k tokens) + answer <= 12,288: keeps every row
+                                      # (over-length rows are dropped, not cut; GRPO v2 left-cut 24 prompts to 2,048)
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 1.0
+gradient_accumulation_steps: 8        # 1 x 8 x 8 GPUs = 64 answers per step, ~25 updates (GRPO v2: 26)
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true                 # EP requires reentrant GC
+learning_rate: 1.0e-06                # as GRPO v2, so the step size is not what differs
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 3
+
+# --- Output ---
+output_dir: /tmp/ckpt/opd-b5
+save_steps: 1000                      # one save at the end (~59 GiB)
+eval_strategy: steps
+eval_steps: 5
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+seed: 1234
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
+
+# --- PEFT ---
+use_peft: false                       # full weights, like B3 and GRPO v2
+
+# --- Chat template (copied into the checkpoint by run_train.sh if missing) ---
+chat_template: /cfg/lightning_chat_template.jinja
+
+# --- Tokens ---
+pad_token: <unk>

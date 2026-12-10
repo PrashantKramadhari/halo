@@ -10,6 +10,7 @@ BUCKET_DIR="hf://buckets/kramadhariprashant/halo-runs/${LOGDIR#/outputs/}/model"
 case "$STAGE" in
   sft)  SCRIPT=scripts/training/sft.py ;;
   grpo) SCRIPT=scripts/training/grpo/offline.py ;;
+  distill) SCRIPT=scripts/training/distillation/teacher_distill.py ;;
   *) echo "unknown stage $STAGE" >&2; exit 2 ;;
 esac
 OUT=$(python -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['output_dir'])" "$CONFIG")
