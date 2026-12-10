@@ -67,3 +67,4 @@ GRPO stage is one offline round: Halo runs no online GRPO on Nemotron-H.
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @PrashantKramadhari, 2026-12-02
+- Rules read and accepted by: @Lsayan, 2026-12-10 (confirmed to the team lead)
