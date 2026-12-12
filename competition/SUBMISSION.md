@@ -14,6 +14,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Team member: @Lsayan (Sayan Layek)
 - Branch of the public fork that holds the final code: ft-nemotron-submission
 - Writeup: https://huggingface.co/spaces/kramadhariprashant/Nemotron-3.5-Lightning-Base-Halo-writeup
+- X post: https://x.com/i_m_pr_kr/status/2131729708501123256
 
 ## What changed and why
 
